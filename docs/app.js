@@ -311,6 +311,10 @@ const INFUSION_MAP = {
   "VariSoft": { "13 mm": ['23"', '32"'], "17 mm": ['23"'] },
   "Contact": { "6 mm": ['23"'] },
   "Inset": { "6 mm": ['23"'] },
+  // iLet Inset Flex (Cardinal BBIBB1025IM), added 2026-11-30 on Brandon's request. The label
+  // "Inset Flex 6 mm 23\"" was created that day on both Subscription slots, the Order board,
+  // Welcome Call and DTC Intake, and Cardinal-api skumap.js orders it.
+  "Inset Flex": { "6 mm": ['23"'] },
   "Mio Advance Clear": { "9 mm": ['23"'] },
   // QuickSet is named by tubing length only — no cannula size in the board label. The
   // empty size key is deliberate; joinLabel() drops it so this builds `QuickSet 18"`,
@@ -333,10 +337,14 @@ const INFUSION_MAP_SET2 = {
   "VariSoft": { "13 mm": ['23"', '32"'], "17 mm": ['23"'] },
   "Contact": { "6 mm": ['23"'] },
   "Inset": { "6 mm": ['23"'] },
+  // iLet Inset Flex (Cardinal BBIBB1025IM), added 2026-11-30 on Brandon's request. The label
+  // "Inset Flex 6 mm 23\"" was created that day on both Subscription slots, the Order board,
+  // Welcome Call and DTC Intake, and Cardinal-api skumap.js orders it.
+  "Inset Flex": { "6 mm": ['23"'] },
 };
 
 const PUMP_INFUSION_FILTER = {
-  "ilet": ["Contact", "Inset", "Luer"],
+  "ilet": ["Contact", "Inset", "Inset Flex", "Luer"],
   "t:slim": ["AutoSoft XC", "AutoSoft 90", "AutoSoft 30", "TruSteel", "VariSoft"],
   "mobi": ["AutoSoft XC", "AutoSoft 90", "AutoSoft 30", "TruSteel", "VariSoft"],
   // QuickSet is the MiniMed Quick-set for the 780G (skumap.js: MNMMT394AI, MMT-394A).
