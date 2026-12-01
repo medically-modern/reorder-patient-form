@@ -2,7 +2,7 @@
 // never awaited, never throwing; off unless switched on; only reads touching a board Friday serves.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createFridayShadow, touchesFriday } = require("../src/fridayShadow.js");
+const { createFridayShadow, touchesFriday, cursorOf, cursorsIn } = require("../src/fridayShadow.js");
 
 const tick = () => new Promise((r) => setImmediate(r));
 const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
@@ -99,4 +99,52 @@ test("flush waits for a hand-off on its way, and gives up at its limit", async (
   await s.flush(2000);
   assert.equal(s.health().stats.same, 1);
   await s.flush();                                    // nothing on its way: at once
+});
+
+
+test("a paged read is handed over whole or not at all: a next page goes only when Friday had its first page", async () => {
+  assert.equal(cursorOf('query { next_items_page(cursor: "MSw1") { items { id } } }'), "MSw1");
+  assert.equal(cursorOf("query ($c: String!) { next_items_page(cursor: $c) { cursor } }", { c: "abc" }), "abc");
+  assert.equal(cursorOf("query { boards(ids: [1]) { items_page(limit: 5) { cursor items { id } } } }"), null, "asking for a cursor is no next page");
+  assert.deepEqual(cursorsIn('{"data":{"boards":[{"items_page":{"cursor":"p2","items":[]}}]}}'), ["p2"]);
+  const sent = [];
+  let roll = 0.9;   // the share sends 50 %: a roll of 0.9 is sampled out
+  const s = createFridayShadow({ env: { ...on, FRIDAY_SHADOW_RATE: "0.5" }, log: () => {}, random: () => roll,
+    fetchImpl: async (_u, o) => { sent.push(JSON.parse(o.body).query); return { ok: true, json: async () => ({ outcome: "same" }) }; } });
+  const first = "query { boards(ids: [18406352652]) { items_page(limit: 2) { cursor items { id } } } }";
+  const next = (c) => `query { next_items_page(cursor: "${c}") { cursor items { id } } }`;
+  // first page sampled out: its next page isn't sent either
+  s.onRead({ query: first, text: '{"data":{"boards":[{"items_page":{"cursor":"A2","items":[]}}]}}' });
+  s.onRead({ query: next("A2"), text: '{"data":{"next_items_page":{"cursor":null,"items":[]}}}' });
+  await settle();
+  assert.equal(sent.length, 0);
+  assert.equal(s.health().stats.sampled_out, 1); assert.equal(s.health().stats.not_followed, 1);
+  // first page sent: every next page follows it, whatever the roll, to the end
+  roll = 0.1;
+  s.onRead({ query: first, text: '{"data":{"boards":[{"items_page":{"cursor":"B2","items":[]}}]}}' });
+  roll = 0.9;
+  s.onRead({ query: next("B2"), text: '{"data":{"next_items_page":{"cursor":"B3","items":[]}}}' });
+  s.onRead({ query: next("B3"), text: '{"data":{"next_items_page":{"cursor":null,"items":[]}}}' });
+  await settle();
+  assert.equal(sent.length, 3);
+  // a cursor followed once isn't followed twice (a reader asking the same page again isn't a chain Friday holds)
+  s.onRead({ query: next("B2"), text: "{}" });
+  await settle();
+  assert.equal(sent.length, 3);
+});
+
+test("a next page of a chain Friday holds goes past the in-flight limit, a little", async () => {
+  const sent = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = createFridayShadow({ env: { ...on, FRIDAY_SHADOW_INFLIGHT: "1" }, log: () => {},
+    fetchImpl: async (_u, o) => { sent.push(1); await gate; return { ok: true, json: async () => ({ outcome: "same" }) }; } });
+  s.onRead({ query: "query { boards(ids: [18406352652]) { items_page { cursor } } }", text: '{"cursor":"C2"}' });
+  await settle();
+  s.onRead({ query: "query { boards(ids: [18406352652]) { id } }", text: "{}" });   // a new read: busy, dropped
+  s.onRead({ query: 'query { next_items_page(cursor: "C2") { cursor } }', text: '{"cursor":null}' });   // its next page: sent
+  await settle();
+  assert.equal(s.health().stats.dropped_busy, 1);
+  assert.equal(sent.length, 2);
+  release(); await settle();
 });

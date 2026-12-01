@@ -30,6 +30,29 @@ const DEFAULT_BOARDS = [
   "18415763667", "18440378634", "18440223200",
 ];
 
+/**
+ * A next page's cursor, when this read is one (Monday's `next_items_page(cursor:)` or `items_page(cursor:)`), else null: the
+ * cursor typed in the query, or the variable it names. Pure.
+ */
+function cursorOf(query, variables) {
+  const q = String(query || "");
+  const inline = q.match(/\bcursor\s*:\s*"([^"]+)"/);
+  if (inline) return inline[1];
+  const named = q.match(/\bcursor\s*:\s*\$(\w+)/);
+  if (named) { const v = variables?.[named[1]]; return typeof v === "string" && v ? v : null; }
+  return null;
+}
+
+/** Every next-page cursor in Monday's answer (its `"cursor": "…"` fields), at most `max`. Pure. */
+function cursorsIn(text, max = 50) {
+  const out = [];
+  if (typeof text !== "string") return out;
+  const re = /"cursor"\s*:\s*"([^"]+)"/g;
+  let m;
+  while ((m = re.exec(text)) && out.length < max) out.push(m[1]);
+  return out;
+}
+
 /** Does this read touch a board Friday serves (or name no board at all)? Pure. */
 function touchesFriday(query, variables, boards = DEFAULT_BOARDS) {
   const q = String(query || "");
@@ -52,9 +75,22 @@ function createFridayShadow({ env = process.env, log = console.log, fetchImpl = 
   const maxBytes = Math.max(1, Number(env.FRIDAY_SHADOW_MAX_BYTES) || 8 * 1024 * 1024);
   const boards = String(env.FRIDAY_SHADOW_BOARDS || DEFAULT_BOARDS.join(",")).split(",").map((s) => s.trim()).filter(Boolean);
   const label = String(env.FRIDAY_SHADOW_READER || reader || "").slice(0, 80) || null;
-  const stats = { handed: 0, same: 0, differs: 0, friday_error: 0, not_compared: 0, mid_edit: 0, kept: 0, cutover: 0, failed: 0, dropped_busy: 0, dropped_size: 0, sampled_out: 0, not_friday: 0 };
+  const stats = { handed: 0, same: 0, differs: 0, friday_error: 0, not_compared: 0, mid_edit: 0, kept: 0, cutover: 0, failed: 0, dropped_busy: 0, dropped_size: 0, sampled_out: 0, not_friday: 0, not_followed: 0 };
   let inflight = 0;
   const pending = new Set();   // the hand-offs on their way, for flush()
+  // A paged read is handed over whole or not at all (2026-12-01: 844 next pages a day were "not compared", their first page
+  // sampled out or dropped while two hand-offs were on their way, so Friday had no cursor to follow): the cursors Monday gave
+  // in answers handed to Friday, for ten minutes; a next page goes only when its cursor is one of them, and then always, past
+  // the sampling and a little past the in-flight limit, so the chain is followed to its end.
+  const followed = new Map();   // Monday's cursor → when it stops being followed (ms)
+  const FOLLOW_MS = 10 * 60e3, FOLLOW_MAX = 5000, FOLLOW_EXTRA = 4;
+  const remember = (text) => {
+    const now = Date.now();
+    for (const c of cursorsIn(text)) {
+      while (followed.size >= FOLLOW_MAX) followed.delete(followed.keys().next().value);   // the oldest first
+      followed.set(c, now + FOLLOW_MS);
+    }
+  };
 
   /**
    * After a Monday read was answered: hand it to Friday, or count why not. Never throws, never awaited by the caller.
@@ -65,10 +101,19 @@ function createFridayShadow({ env = process.env, log = console.log, fetchImpl = 
     try {
       if (!enabled) return;
       if (!touchesFriday(query, variables, boards)) { stats.not_friday++; return; }
-      if (random() >= rate) { stats.sampled_out++; return; }
-      if (inflight >= maxInflight) { stats.dropped_busy++; return; }
+      const cursor = cursorOf(query, variables);
+      if (cursor) {
+        const until = followed.get(cursor);
+        followed.delete(cursor);
+        if (!until || until < Date.now()) { stats.not_followed++; return; }
+        if (inflight >= maxInflight + FOLLOW_EXTRA) { stats.dropped_busy++; return; }
+      } else {
+        if (random() >= rate) { stats.sampled_out++; return; }
+        if (inflight >= maxInflight) { stats.dropped_busy++; return; }
+      }
       if (typeof text === "string" && text.length > maxBytes) { stats.dropped_size++; return; }
       if (typeof text !== "string" && (!json || typeof json !== "object")) { stats.failed++; return; }
+      remember(typeof text === "string" ? text : (() => { try { return JSON.stringify(json); } catch { return ""; } })());
       inflight++;
       let done;
       const p = new Promise((r) => { done = r; });
@@ -116,4 +161,4 @@ function createFridayShadow({ env = process.env, log = console.log, fetchImpl = 
   return { onRead, health, flush, stats: () => ({ ...stats, inflight }), enabled };
 }
 
-module.exports = { createFridayShadow, touchesFriday, DEFAULT_BOARDS };
+module.exports = { createFridayShadow, touchesFriday, cursorOf, cursorsIn, DEFAULT_BOARDS };
