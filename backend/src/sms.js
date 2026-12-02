@@ -180,12 +180,12 @@ async function sendSMS(toNumber, messageText, opts = {}) {
 
     const retryBody = retry._body || await retry.text();
     const retryErr = new Error(`RingCentral SMS failed after re-auth (${retry.status}): ${retryBody}`);
-    await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed after re-auth (${retry.status}): ${retryBody.slice(0, 200)}`);
+    await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed after re-auth (${retry.status}): ${retryBody.slice(0, 200)}`, undefined, { ids: { item: opts.itemId || "unknown" } });
     throw retryErr;
   }
 
   const smsErr = new Error(`RingCentral SMS failed (${res.status}): ${body}`);
-  await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed (${res.status}): ${body.slice(0, 200)}`);
+  await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed (${res.status}): ${body.slice(0, 200)}`, undefined, { ids: { item: opts.itemId || "unknown" } });
   throw smsErr;
 }
 

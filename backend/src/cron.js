@@ -46,7 +46,11 @@ async function checkAndProcessReorders() {
       }
       if (!p.phone) {
         console.warn(`[cron] Skipping UID ${p.uid} (${p.name}) — no phone number`);
-        notifyCronError(`Item ${p.itemId} has no phone number — cannot send reorder text`, p.uid).catch(() => {});
+        notifyCronError(`Item ${p.itemId} has no phone number — cannot send reorder text`, p.uid, {
+          kind: "patient-no-phone", what: "Patient due for reorder has no phone number",
+          impact: "This patient gets no reorder link text today.",
+          check: "The item's phone columns on the Subscription board.", ids: { item: p.itemId },
+        }).catch(() => {});
         return false;
       }
       return true;
@@ -71,7 +75,11 @@ async function checkAndProcessReorders() {
         enqueued++;
       } catch (err) {
         console.error(`[cron] Failed to enqueue UID ${patient.uid} (${patient.name}): ${err.message}`);
-        await notifyCronError(`Failed to enqueue item ${patient.itemId}: ${err.message}`, patient.uid).catch(() => {});
+        await notifyCronError(`Failed to enqueue item ${patient.itemId}: ${err.message}`, patient.uid, {
+          kind: "reorder-enqueue-failed", what: "Could not queue a patient's reorder text",
+          impact: "This patient gets no reorder link text from today's run.",
+          check: "Redis on reorder-patient-form (BullMQ); Railway logs for [cron].", ids: { item: patient.itemId },
+        }).catch(() => {});
       }
     }
 

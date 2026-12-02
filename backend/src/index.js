@@ -197,7 +197,11 @@ app.get("/auth/verify/:token", authLimiter, async (req, res) => {
     res.json({ success: true, uid: result.uid, token: result.jwt });
   } catch (err) {
     console.error("[auth] Error verifying reorder token:", err.message);
-    notifyError("Token Verify Error", `Token verification failed: ${err.message}`, { tags: ["lock"], level: "error" });
+    notifyError("Patient's reorder link failed to open", `Token verification failed: ${err.message}`, {
+      kind: "token-verify-failed", tags: ["lock"], level: "error",
+      impact: "A patient clicked their reorder link and saw an error.",
+      check: "Redis and Monday reachability; Railway logs for [auth].",
+    });
     res.status(500).json({ error: "Something went wrong. Please try again." });
   }
 });

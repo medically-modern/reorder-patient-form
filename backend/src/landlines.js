@@ -163,7 +163,7 @@ async function reportLandlines(landlines, deps = {}) {
   if (!emailed || noteErrors.length) {
     // The push carries item ids, UIDs and codes only; names and numbers stay in the email and on each item
     // (Josh, 2026-12-02: no patient data in any alert).
-    await notifyError("Landline patients",
+    await notifyError("Patients whose number cannot take texts need a call",
       `${landlines.length} patient number(s) could not receive the reorder text (${today}): the original and the re-send ` +
       `both came back with a code meaning the number cannot take texts. Please call them to confirm their reorder.\n\n` +
       landlines.map(l => `- item ${l.itemId || "unknown"} (UID ${l.uid}) - ${describeCodes(l.errorCodes)}`).join("\n") +
@@ -171,7 +171,11 @@ async function reportLandlines(landlines, deps = {}) {
       (noteErrors.length ? `\n\nMonday write failed for: ${noteErrors.join("; ")}` : ""),
       // A failed Monday note or a configured email that failed to send is an error; the list
       // arriving here only because email is not configured is a to-do, not a failure.
-      { tags: ["telephone_receiver"], level: noteErrors.length || cfg.configured ? "error" : "warn" });
+      {
+        kind: "landline-patients", tags: ["telephone_receiver"], level: noteErrors.length || cfg.configured ? "error" : "warn",
+        impact: "These patients did not get their reorder text; someone has to call them.",
+        check: "Call each listed item; LANDLINE_EMAIL_TO / GOOGLE_* on reorder-patient-form if the email was not sent.",
+      });
   }
   console.log(`[landlines] ${landlines.length} patient(s): Can Text=No on ${flagged}, ${noted} noted on Monday, email ${emailed ? "sent" : `not sent (${emailError})`}`);
   return { flagged, noted, emailed, emailError, noteErrors };

@@ -205,7 +205,12 @@ function startReorderWorker() {
     const patient = job.data.patient;
     if (job.attemptsMade >= job.opts.attempts) {
       console.error(`[reorder-queue] DEAD LETTER — ${patient.name} (${patient.uid}) failed after ${job.attemptsMade} attempts: ${err.message}`);
-      notifyCronError(`Reorder processing failed for item ${patient.itemId} after all retries: ${err.message}`, patient.uid).catch(() => {});
+      notifyCronError(`Reorder processing failed for item ${patient.itemId} after all retries: ${err.message}`, patient.uid, {
+        kind: "reorder-job-failed", what: "A patient's reorder link was not sent after every retry",
+        impact: "This patient has no reorder link text (token, Monday write or text failed three times).",
+        check: "Railway logs for [reorder-queue]; the item's Reorder Link and Reorder Text Sent columns.",
+        ids: { item: patient.itemId },
+      }).catch(() => {});
       // Count final failures toward batch completion so verification still fires
       try {
         await checkBatchComplete(job.data.batchId);
@@ -336,7 +341,12 @@ function startSmsWorker() {
     const { notifySmsError } = require("./notify");
     if (job.attemptsMade >= job.opts.attempts) {
       console.error(`[sms-queue] DEAD LETTER — confirmation SMS for item ${job.data.itemId} failed after ${job.attemptsMade} attempts: ${err.message}`);
-      notifySmsError(`Confirmation SMS dead letter: ${err.message}`, job.data.itemId);
+      notifySmsError(`Confirmation SMS dead letter: ${err.message}`, undefined, {
+        kind: "confirmation-sms-failed", what: "Order confirmation text not sent after every retry",
+        impact: "A patient who confirmed or delayed their order did not get the confirmation text. Their answer is saved.",
+        check: "Railway logs for [sms-queue]; the item's phone on the Subscription board.",
+        ids: { item: job.data.itemId },
+      });
     }
   });
 
@@ -480,9 +490,13 @@ async function verifySmsBatch(sentMessages, round, deps) {
       await reportLandlines(landlines);
     } catch (err) {
       console.error(`[sms-verify] Could not report landline numbers: ${err.message}`);
-      await notifyError("Landline report failed",
+      await notifyError("Could not note or email the numbers that cannot take texts",
         `${landlines.length} patient number(s) could not receive the reorder text, but noting/emailing them failed: ${err.message}\n` +
-        landlines.map(l => `  - ${ref(l)}: ${l.errorCodes.join(", ")}`).join("\n"), { tags: ["warning", "sms"], level: "error" });
+        landlines.map(l => `  - ${ref(l)}: ${l.errorCodes.join(", ")}`).join("\n"), {
+          kind: "landline-report-failed", tags: ["warning", "sms"], level: "error",
+          impact: "These patients got no reorder text and nobody was told to call them.",
+          check: "Call the listed items; Railway logs for [landlines].",
+        });
     }
   }
 
@@ -504,7 +518,11 @@ async function verifySmsBatch(sentMessages, round, deps) {
   if (problems.length > 0) {
     const alertBody = `SMS Delivery Verification (${label}) — ${sentMessages.length} checked, ${delivered.length} delivered, ${problems.length} issue(s):\n\n${problems.join("\n\n")}`;
     console.error(`[sms-verify] ALERT:\n${alertBody}`);
-    await notifyError("SMS Delivery Issues", alertBody, { tags: ["warning", "sms"], level: "error" });
+    await notifyError("Reorder texts not confirmed delivered", alertBody, {
+      kind: "sms-delivery-issues", tags: ["warning", "sms"], level: "error",
+      impact: "The listed patients may not have received their reorder link text.",
+      check: "RingCentral's message log for each messageId; call the patient if it still failed.",
+    });
   }
 
   return {
@@ -548,7 +566,11 @@ function startSmsVerifyWorker() {
   _smsVerifyWorker.on("failed", (job, err) => {
     const { notifyError } = require("./notify");
     console.error(`[sms-verify] Verification job failed: ${err.message}`);
-    notifyError("SMS Verify Job Failed", `Batch verification failed after ${job.attemptsMade} attempts: ${err.message}`, { tags: ["warning", "sms"], level: "error" });
+    notifyError("Could not check whether today's reorder texts were delivered", `Batch verification failed after ${job.attemptsMade} attempts: ${err.message}`, {
+      kind: "sms-verify-failed", tags: ["warning", "sms"], level: "error",
+      impact: "Failed reorder texts in this batch were not re-sent or reported.",
+      check: "Railway logs for [sms-verify]; RingCentral's message log for today's 2 PM batch.",
+    });
   });
 
   _smsVerifyWorker.on("error", (err) => {

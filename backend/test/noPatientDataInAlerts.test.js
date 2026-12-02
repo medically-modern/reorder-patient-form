@@ -76,7 +76,7 @@ test("SMS Delivery Issues: every kind of problem names the item and UID, never t
   // still not confirmed, and a status check that errored, after the last re-check
   await verifySmsBatch([sent(), sent({ messageId: "m2" })], last, { ...base,
     checkMessageStatus: async (id) => { if (id === "m2") throw new Error("RC down"); return { status: "Queued" }; }, sendSMS: async () => ({}) });
-  assert.equal(pushes.filter((p) => p.title === "SMS Delivery Issues").length, 3);
+  assert.equal(pushes.filter((p) => p.title === "reorder-patient-form: Reorder texts not confirmed delivered").length, 3);
   assertClean(pushes);
   for (const p of pushes) assert.match(p.body, /item 13335224189 \(UID uid-0001\)/);
 });
@@ -94,7 +94,7 @@ test("Landline patients (email unset) and Landline report failed: item ids and c
     checkMessageStatus: async () => ({ status: "DeliveryFailed", errorCode: "SMS-CAR-411" }),
     reportLandlines: async () => { throw new Error("Monday down"); },
   });
-  assert.deepEqual(pushes.map((p) => p.title), ["Landline patients", "Landline report failed"]);
+  assert.deepEqual(pushes.map((p) => p.title), ["reorder-patient-form: Patients whose number cannot take texts need a call", "reorder-patient-form: Could not note or email the numbers that cannot take texts"]);
   assertClean(pushes);
   assert.match(pushes[0].body, /item 13335224189 \(UID uid-0001\)/);
 });
@@ -103,7 +103,7 @@ test("SMS Send Failed: the item id, not the number, and RingCentral's body is ma
   pushes.length = 0;
   await assert.rejects(sendSMS(PHONE, "hi", { patientName: `[TEST] ${NAME}`, itemId: 13335224189 }));
   assert.equal(pushes.length, 1);
-  assert.equal(pushes[0].title, "SMS Send Failed");
+  assert.equal(pushes[0].title, "reorder-patient-form: Reorder text could not be sent");
   assertClean(pushes);
   assert.match(pushes[0].body, /SMS to item 13335224189 failed \(400\)/);
 });

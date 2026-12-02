@@ -5,7 +5,7 @@ const {
   INSURANCE_RESPONSE_INDEX,
 } = require("./config");
 const { enqueueWriteAndWait, startWorker, startReorderWorker, startSmsWorker, startSmsVerifyWorker, startOopRefreshWorker } = require("./queue");
-const { notifyMondayError, notifyError } = require("./notify");
+const { notifyMondayError, notifyError, fridayForwardKind } = require("./notify");
 const { createFridayForward } = require("./fridayForward");
 const { createFridayShadow } = require("./fridayShadow");
 const { readBenefitsSnapshot } = require("./oopEstimator");
@@ -25,7 +25,11 @@ let _queueEnabled = false;
 // FRIDAY_API_KEY and FRIDAY_BOARD_IDS (18407459988). Its alerts go out through this service's own ntfy.
 const fridayForward = createFridayForward({
   env: process.env, log: console.log, service: "reorder-patient-form",
-  alert: (title, body, level) => notifyError(title, body, { level }),
+  alert: (title, body, level) => notifyError(title, body, {
+    level, kind: fridayForwardKind(title),
+    impact: "Friday's copy of the Subscription board misses a change; Monday has it.",
+    check: "GET /health (friday) on reorder-patient-form.",
+  }),
 });
 
 // The Friday read shadow (src/fridayShadow.js, the same file every service that reads Monday runs): after a READ

@@ -156,7 +156,7 @@ function recordBad(status, detail) {
   if (changed || due) {
     _lastAlertAt = Date.now();
     notify(
-      "Stock status unavailable",
+      "Stock status unavailable, form shows no backorder warnings",
       `${detail}\n\nPatients are seeing NO backorder warnings — the reorder form is otherwise fine.`,
       "default"
     );
@@ -167,7 +167,11 @@ function recordBad(status, detail) {
 // here would make skuStatus <-> monday <-> notify a cycle at load time.
 function notify(title, message, priority) {
   try {
-    require("./notify").notifyError(title, message, { priority, tags: ["package"], level: "warn" });
+    require("./notify").notifyError(title, message, {
+      priority, tags: ["package"], level: "warn", kind: "stock-status-unavailable",
+      impact: "The reorder form shows no backorder warnings; patients can still order.",
+      check: "The Cardinal SKU Tracker board (refreshed 9:05 ET by cardinal-api-poller); Railway logs for [sku].",
+    });
   } catch (err) {
     console.warn(`[sku] could not send alert: ${err.message}`);
   }

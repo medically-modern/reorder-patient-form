@@ -249,6 +249,8 @@ than **48 hours** is treated as untrustworthy rather than shown as fact.
   not the log-only `who()`). `NTFY_BASE` (our own server) has no default: unset disables notifications like an
   unset `NTFY_TOPIC`. `notifyError` masks any `+`-prefixed or formatted phone number and any email address that
   still reaches it (`redactContact`). `test/noPatientDataInAlerts.test.js` drives the alerts with a stand-in patient.
+- **Every alert goes through the format helper** (`backend/src/alertFormat.js`, called by `notifyError`) with a `kind` that
+  has a `## <kind>` entry in `docs/alerts.md` (§5.134 step 2 in command-center-test); `test/notifyLevel.test.js` scans for it.
 - **This repo is PUBLIC.** No secrets, no topic names, no tokens in the tree.
 
 ---
