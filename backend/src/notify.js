@@ -81,6 +81,8 @@ function notifyHealthCheck() {
  * @param {string} [opts.uid] - Patient UID if relevant (added to Ids)
  * @param {string} [opts.click] - an https link to open (else the runbook)
  * @param {string[]} [opts.tags] - ntfy emoji tags, e.g. ["rotating_light", "warning"]
+ * @param {boolean} [opts.quiet] - priority 1 + tag no-push: on the Command Center alerts page,
+ *   never on a phone (§5.134 step 3). For pushes nobody has to act on.
  */
 async function notifyError(title, message, opts = {}) {
   if (!NTFY_URL) return;
@@ -133,7 +135,7 @@ function buildAlert(title, message, opts = {}) {
   const a = formatAlert({
     svc: SERVICE_NAME, repo: REPO, kind: opts.kind, level, what: title,
     impact: opts.impact, check: opts.check, detail: message, ids, click: opts.click,
-    tags: opts.tags || ["rotating_light"],
+    tags: opts.tags || ["rotating_light"], quiet: opts.quiet === true,
   });
   return { ...a, title: redactContact(a.title), message: redactContact(a.message) };
 }
@@ -245,7 +247,8 @@ function notifyCronSummary(processed, errors, skipped) {
       }
     );
   }
-  // Always notify — confirms the cron ran successfully
+  // Always sent, as proof the cron ran — but quiet (§5.134 step 3): a daily success is a heartbeat
+  // for the alerts page, not a push to a phone. Errors above still push (warn).
   return notifyError(
     `Reorder cron ran, ${processed} sent`,
     `Processed: ${processed}, Skipped: ${skipped}, Errors: 0`,
@@ -253,7 +256,7 @@ function notifyCronSummary(processed, errors, skipped) {
       kind: "reorder-cron-summary",
       impact: "None: the daily reorder check ran.",
       check: "Nothing to do.",
-      priority: processed > 0 ? "default" : "low", tags: ["white_check_mark", "clock"], level: "info",
+      priority: processed > 0 ? "default" : "low", tags: ["white_check_mark", "clock"], level: "info", quiet: true,
     }
   );
 }

@@ -26,13 +26,13 @@ test("every push goes out in the alert format: three tags, priority from the lev
   await notify.notifyUnhandled("Exception", new Error("x"));
   await notify.notifyError("Stock status unavailable", "m", { priority: "default", tags: ["package"], level: "warn", kind: "stock-status-unavailable" });
   assert.deepEqual(sent.map((c) => c.headers.Tags), [
-    "lvl-info,svc-reorder-patient-form,kind-reorder-cron-summary,white_check_mark,clock",
+    "lvl-info,svc-reorder-patient-form,kind-reorder-cron-summary,no-push,white_check_mark,clock",
     "lvl-warn,svc-reorder-patient-form,kind-reorder-cron-errors,warning,clock",
     "lvl-error,svc-reorder-patient-form,kind-reorder-cron-failed,rotating_light,clock",
     "lvl-error,svc-reorder-patient-form,kind-unhandled-error,skull",
     "lvl-warn,svc-reorder-patient-form,kind-stock-status-unavailable,package",
   ]);
-  assert.deepEqual(sent.map((c) => c.headers.Priority), ["2", "4", "5", "5", "4"]);
+  assert.deepEqual(sent.map((c) => c.headers.Priority), ["1", "4", "5", "5", "4"]);   // the daily success is quiet (§5.134 step 3)
   assert.equal(sent[0].headers.Title, "reorder-patient-form: Reorder cron ran, 5 sent");
   assert.equal(sent[0].url, "https://ntfy.test/t");
   for (const c of sent) {

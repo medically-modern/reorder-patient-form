@@ -32,6 +32,7 @@ names). Patients are named by Monday item id and UID only, never by name or numb
 
 ## reorder-cron-summary
 - **What it means:** the daily cron ran; the count of patients queued. Sent every day on purpose, as proof the cron ran.
+- **Quiet (§5.134 step 3):** priority 1 + `no-push`: on the Command Center alerts page as the daily proof, never on a phone. reorder-cron-errors still pushes.
 - **Impact:** none.
 - **Is it us?** Not a problem.
 - **Do:** nothing. A missing summary on a weekday afternoon is the thing to look into.
