@@ -152,7 +152,7 @@ function startReorderWorker() {
         infusionSet1: details?.infusionSet1 || null,
         infusionSet2: details?.infusionSet2 || null,
       });
-      const smsResult = await sendSMS(phone, messageText, { patientName: name });
+      const smsResult = await sendSMS(phone, messageText, { patientName: name, itemId });
 
       // 5. Mark as sent in Monday
       const sentTimestamp = new Date().toLocaleString("en-US", {
@@ -205,7 +205,7 @@ function startReorderWorker() {
     const patient = job.data.patient;
     if (job.attemptsMade >= job.opts.attempts) {
       console.error(`[reorder-queue] DEAD LETTER — ${patient.name} (${patient.uid}) failed after ${job.attemptsMade} attempts: ${err.message}`);
-      notifyCronError(`Reorder processing failed for "${patient.name}" after all retries: ${err.message}`, patient.uid).catch(() => {});
+      notifyCronError(`Reorder processing failed for item ${patient.itemId} after all retries: ${err.message}`, patient.uid).catch(() => {});
       // Count final failures toward batch completion so verification still fires
       try {
         await checkBatchComplete(job.data.batchId);
@@ -321,7 +321,7 @@ function startSmsWorker() {
         infQty2: details.infQty2,
       });
 
-      await sendSMS(details.phone, messageText, { patientName: details.name });
+      await sendSMS(details.phone, messageText, { patientName: details.name, itemId });
       console.log(`[sms-queue] Confirmation text sent to item ${itemId}`);
       return { success: true, itemId };
     },
@@ -393,6 +393,9 @@ const smsVerifyQueue = new Queue("reorder-sms-verify", {
 let _smsVerifyWorker = null;
 
 const who = (m) => `${m.name} (${m.uid})`;
+// What an ntfy alert says about a patient: the Monday item id and UID, never the name or number (Josh,
+// 2026-12-02: no patient data in any alert). `who` above is for this service's own logs only.
+const ref = (m) => `item ${m.itemId || "unknown"} (UID ${m.uid})`;
 
 /**
  * One verification pass. Pure apart from `deps`, so it is testable without RC or Redis.
@@ -448,7 +451,7 @@ async function verifySmsBatch(sentMessages, round, deps) {
     }
     try {
       console.log(`[sms-verify] Retrying SMS for ${msg.name} (UID ${msg.uid}) — original status: ${msg.rcStatus}`);
-      const r = await sendSMS(msg.phone, msg.originalMessage, { patientName: msg.name });
+      const r = await sendSMS(msg.phone, msg.originalMessage, { patientName: msg.name, itemId: msg.itemId });
       if (!r || !r.messageId) throw new Error("re-send returned no messageId");
       console.log(`[sms-verify] Re-sent ${who(msg)}: ${msg.messageId} → ${r.messageId}`);
       resent.push({ ...msg, previousMessageId: msg.messageId, messageId: r.messageId, resends: (msg.resends || 0) + 1 });
@@ -479,7 +482,7 @@ async function verifySmsBatch(sentMessages, round, deps) {
       console.error(`[sms-verify] Could not report landline numbers: ${err.message}`);
       await notifyError("Landline report failed",
         `${landlines.length} patient number(s) could not receive the reorder text, but noting/emailing them failed: ${err.message}\n` +
-        landlines.map(l => `  - ${who(l)}: ${l.errorCodes.join(", ")}`).join("\n"), { tags: ["warning", "sms"], level: "error" });
+        landlines.map(l => `  - ${ref(l)}: ${l.errorCodes.join(", ")}`).join("\n"), { tags: ["warning", "sms"], level: "error" });
     }
   }
 
@@ -487,16 +490,16 @@ async function verifySmsBatch(sentMessages, round, deps) {
   const problems = [];
   if (resendErrors.length > 0) {
     problems.push(`${resendErrors.length} SMS failed delivery AND the re-send could not be sent:\n` +
-      resendErrors.map(r => `  - ${who(r)}: ${r.rcStatus} → retry error: ${r.retryError}`).join("\n"));
+      resendErrors.map(r => `  - ${ref(r)}: ${r.rcStatus} → retry error: ${r.retryError}`).join("\n"));
   }
   if (failedAgain.length > 0) {
     problems.push(`${failedAgain.length} SMS failed again after being re-sent — the patient has NOT received the reorder text:\n` +
-      failedAgain.map(r => `  - ${who(r)}: ${r.rcStatus}${(r.errorCodes || []).filter(Boolean).length ? ` [${r.errorCodes.join(", ")}]` : ""}, messageId=${r.messageId}`).join("\n"));
+      failedAgain.map(r => `  - ${ref(r)}: ${r.rcStatus}${(r.errorCodes || []).filter(Boolean).length ? ` [${r.errorCodes.join(", ")}]` : ""}, messageId=${r.messageId}`).join("\n"));
   }
   if (!followUpQueued && (stuck.length > 0 || checkErrors.length > 0)) {
     problems.push(`${stuck.length + checkErrors.length} SMS still not confirmed delivered after the last re-check — check RingCentral or contact the patient:\n` +
-      [...stuck.map(s => `  - ${who(s)}: status=${s.rcStatus}, messageId=${s.messageId}`),
-       ...checkErrors.map(e => `  - ${who(e)}: status check error: ${e.error}, messageId=${e.messageId}`)].join("\n"));
+      [...stuck.map(s => `  - ${ref(s)}: status=${s.rcStatus}, messageId=${s.messageId}`),
+       ...checkErrors.map(e => `  - ${ref(e)}: status check error: ${e.error}, messageId=${e.messageId}`)].join("\n"));
   }
   if (problems.length > 0) {
     const alertBody = `SMS Delivery Verification (${label}) — ${sentMessages.length} checked, ${delivered.length} delivered, ${problems.length} issue(s):\n\n${problems.join("\n\n")}`;

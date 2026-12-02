@@ -106,6 +106,7 @@ async function fetchWithRetry(url, options, { maxRetries = 2, label = "request" 
  * @param {string} messageText - Message body
  * @param {Object} [opts] - Options
  * @param {string} [opts.patientName] - If name contains "[TEST]", sends even when production is off
+ * @param {string|number} [opts.itemId] - The Monday item id, which is how a failure alert names the patient
  */
 async function sendSMS(toNumber, messageText, opts = {}) {
   const isTestPatient = opts.patientName && opts.patientName.includes("[TEST]");
@@ -179,12 +180,12 @@ async function sendSMS(toNumber, messageText, opts = {}) {
 
     const retryBody = retry._body || await retry.text();
     const retryErr = new Error(`RingCentral SMS failed after re-auth (${retry.status}): ${retryBody}`);
-    await notifySmsError(`SMS to ${e164To} failed after re-auth (${retry.status}): ${retryBody.slice(0, 200)}`);
+    await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed after re-auth (${retry.status}): ${retryBody.slice(0, 200)}`);
     throw retryErr;
   }
 
   const smsErr = new Error(`RingCentral SMS failed (${res.status}): ${body}`);
-  await notifySmsError(`SMS to ${e164To} failed (${res.status}): ${body.slice(0, 200)}`);
+  await notifySmsError(`SMS to item ${opts.itemId || "unknown"} failed (${res.status}): ${body.slice(0, 200)}`);
   throw smsErr;
 }
 

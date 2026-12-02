@@ -1,20 +1,26 @@
-// ─── Error Notification via ntfy.sh ───
-// Sends all system errors to the ntfy.sh topic named by NTFY_TOPIC as push
-// notifications. Fire-and-forget — notification failures are logged but never throw.
+// ─── Error Notification via ntfy ───
+// Sends all system errors to our own ntfy server (NTFY_BASE) on the topic named by
+// NTFY_TOPIC as push notifications. Fire-and-forget — notification failures are
+// logged but never throw.
 //
-// The topic name is the ONLY access control ntfy.sh has: anyone who knows it can
+// ⚠️ No push may carry patient data (Josh, 2026-12-02): no name, DOB, member id,
+// phone, email or address in the title or body. Identify a patient by Monday item id
+// and UID. As a last guard, notifyError() masks any E.164 / formatted phone number
+// and any email address that still reaches it (redactContact below).
+//
+// The topic name is the ONLY access control ntfy has: anyone who knows it can
 // read every alert this service sends and publish forged ones into it. This repo is
 // public, so the name must come from the environment and must never be committed
 // here. An unset NTFY_TOPIC therefore disables notifications rather than falling
 // back to a literal — a fallback in this file would be a published credential.
 
-// NTFY_BASE selects the server. It defaults to ntfy.sh, but ntfy.sh silently drops
-// packets from some Railway egress IPs — this service's included since 2026-08, which
-// killed every alert here for weeks without anyone noticing — so production points
-// this at the self-hosted server instead.
-const NTFY_BASE = (process.env.NTFY_BASE || "https://ntfy.sh").replace(/\/+$/, "");
+// NTFY_BASE selects the server and has NO default: alerts never go to public ntfy.sh
+// (Josh, 2026-12-02; ntfy.sh also silently dropped packets from this service's Railway
+// egress IP from 2026-08). Production points it at the self-hosted server. Either
+// variable unset disables notifications.
+const NTFY_BASE = (process.env.NTFY_BASE || "").replace(/\/+$/, "");
 const NTFY_TOPIC = process.env.NTFY_TOPIC || "";
-const NTFY_URL = NTFY_TOPIC ? `${NTFY_BASE}/${NTFY_TOPIC}` : "";
+const NTFY_URL = NTFY_BASE && NTFY_TOPIC ? `${NTFY_BASE}/${NTFY_TOPIC}` : "";
 const SERVICE_NAME = "reorder-patient-form";
 
 // Delivery counters, surfaced on /health. Sends are deliberately fire-and-forget, so
@@ -33,7 +39,7 @@ const state = {
 if (!NTFY_URL) {
   // Loud at startup: every send below is a silent no-op until this is set, and
   // the alerts it drops are the ones that report the service is unhealthy.
-  console.warn("[notify] NTFY_TOPIC is not set — error notifications are DISABLED.");
+  console.warn("[notify] NTFY_BASE or NTFY_TOPIC is not set — error notifications are DISABLED.");
 }
 
 // Health snapshot for /health. Reports "degraded" after a single failure rather than
@@ -41,7 +47,7 @@ if (!NTFY_URL) {
 // dropped push already means something may have gone unreported.
 function notifyHealthCheck() {
   if (!NTFY_URL) {
-    return { status: "disabled", reason: "NTFY_TOPIC not set" };
+    return { status: "disabled", reason: "NTFY_BASE or NTFY_TOPIC not set" };
   }
   return {
     status: state.consecutiveFailures > 0 ? "degraded" : "ok",
@@ -56,7 +62,7 @@ function notifyHealthCheck() {
 }
 
 /**
- * Send an error notification to ntfy.sh
+ * Send an error notification to our ntfy server
  * @param {string} title - Short error title (shown as notification heading)
  * @param {string} message - Detailed error info
  * @param {Object} [opts]
@@ -72,15 +78,15 @@ async function notifyError(title, message, opts = {}) {
 
   const priority = opts.priority || "high";
   const tags = [...(opts.tags || ["rotating_light"]), levelTag(opts.level, priority)];
-  const fullMessage = opts.uid
+  const fullMessage = redactContact(opts.uid
     ? `[${SERVICE_NAME}] UID: ${opts.uid}\n\n${message}`
-    : `[${SERVICE_NAME}]\n\n${message}`;
+    : `[${SERVICE_NAME}]\n\n${message}`);
 
   try {
     const res = await fetch(NTFY_URL, {
       method: "POST",
       headers: {
-        "Title": title,
+        "Title": redactContact(title),
         "Priority": priority,
         "Tags": tags.join(","),
       },
@@ -107,6 +113,17 @@ async function notifyError(title, message, opts = {}) {
         `sending "${title}" to ${NTFY_URL}: ${err.message}`
     );
   }
+}
+
+// The last guard against patient contact details in a push: a phone number written with a
+// leading + (RingCentral's E.164, e.g. in an error body) or with separators ((555) 555-0100,
+// 555-555-0100, 555.555.0100) and any email address are masked. Bare digit runs are left
+// alone on purpose: Monday item ids are 10-11 bare digits and are how alerts name a patient.
+function redactContact(text) {
+  return String(text ?? "")
+    .replace(/\+\d[\d\s().-]{8,16}\d/g, "[phone]")
+    .replace(/\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g, "[phone]")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]");
 }
 
 // The one severity tag every push carries. An explicit level wins; otherwise it follows
@@ -189,6 +206,7 @@ module.exports = {
   notifyHealthCheck,
   notifyError,
   levelTag,
+  redactContact,
   notifyCronError,
   notifySmsError,
   notifyMondayError,

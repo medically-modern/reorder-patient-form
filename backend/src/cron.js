@@ -46,7 +46,7 @@ async function checkAndProcessReorders() {
       }
       if (!p.phone) {
         console.warn(`[cron] Skipping UID ${p.uid} (${p.name}) — no phone number`);
-        notifyCronError(`Patient "${p.name}" has no phone number — cannot send reorder text`, p.uid).catch(() => {});
+        notifyCronError(`Item ${p.itemId} has no phone number — cannot send reorder text`, p.uid).catch(() => {});
         return false;
       }
       return true;
@@ -71,7 +71,7 @@ async function checkAndProcessReorders() {
         enqueued++;
       } catch (err) {
         console.error(`[cron] Failed to enqueue UID ${patient.uid} (${patient.name}): ${err.message}`);
-        await notifyCronError(`Failed to enqueue "${patient.name}": ${err.message}`, patient.uid).catch(() => {});
+        await notifyCronError(`Failed to enqueue item ${patient.itemId}: ${err.message}`, patient.uid).catch(() => {});
       }
     }
 

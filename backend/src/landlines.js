@@ -161,8 +161,12 @@ async function reportLandlines(landlines, deps = {}) {
   }
 
   if (!emailed || noteErrors.length) {
+    // The push carries item ids, UIDs and codes only; names and numbers stay in the email and on each item
+    // (Josh, 2026-12-02: no patient data in any alert).
     await notifyError("Landline patients",
-      `${subject}\n\n${text}` +
+      `${landlines.length} patient number(s) could not receive the reorder text (${today}): the original and the re-send ` +
+      `both came back with a code meaning the number cannot take texts. Please call them to confirm their reorder.\n\n` +
+      landlines.map(l => `- item ${l.itemId || "unknown"} (UID ${l.uid}) - ${describeCodes(l.errorCodes)}`).join("\n") +
       (emailed ? "" : `\n\nEmail NOT sent: ${emailError}`) +
       (noteErrors.length ? `\n\nMonday write failed for: ${noteErrors.join("; ")}` : ""),
       // A failed Monday note or a configured email that failed to send is an error; the list

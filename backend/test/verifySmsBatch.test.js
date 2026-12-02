@@ -84,7 +84,7 @@ test("after the last follow-up, anything still unconfirmed raises an alert", asy
   assert.equal(d.followUps.length, 0);
   assert.equal(d.alerts.length, 1);
   assert.match(d.alerts[0], /still not confirmed delivered after the last re-check/);
-  assert.match(d.alerts[0], /A \(A\): status=Queued, messageId=a/);
+  assert.match(d.alerts[0], /item unknown \(UID A\): status=Queued, messageId=a/);
 });
 
 test("a re-send that cannot be sent is alerted", async () => {

@@ -177,7 +177,8 @@ in `queue.js`: `SMS-CAR-400`, `SMS-CAR-411`), `src/landlines.js` sets **Can Text
 number and code (a patient may have other numbers saved), and
 emails the list (`LANDLINE_EMAIL_TO`, sent via Gmail as `EMAIL_FROM` with the `GOOGLE_*` refresh
 token). They are left out of the "SMS Delivery Issues" alert and are **not** skipped next cycle.
-Any other code (431 no reason, 430 spam, 5xx…) stays a normal failure. Email unset → the list goes to ntfy.
+Any other code (431 no reason, 430 spam, 5xx…) stays a normal failure. Email unset → ntfy gets the item ids, UIDs
+and codes only (names and numbers stay in the email and on each item).
 
 ---
 
@@ -243,6 +244,11 @@ than **48 hours** is treated as untrustworthy rather than shown as fact.
 - **Alerts go to ntfy** (`backend/src/notify.js`). ⚠️ `NTFY_TOPIC` is the *only* access control
   ntfy has, so it is **deliberately not in this public repo** — a Railway variable. Unset disables
   notifications rather than falling back to a guessable topic.
+- ⚠️ **No patient data in any ntfy push, and never public ntfy.sh** (Josh, 2026-12-02). A title or body names a
+  patient by Monday item id and UID only: no name, DOB, member id, phone, email or address (`ref()` in `queue.js`,
+  not the log-only `who()`). `NTFY_BASE` (our own server) has no default: unset disables notifications like an
+  unset `NTFY_TOPIC`. `notifyError` masks any `+`-prefixed or formatted phone number and any email address that
+  still reaches it (`redactContact`). `test/noPatientDataInAlerts.test.js` drives the alerts with a stand-in patient.
 - **This repo is PUBLIC.** No secrets, no topic names, no tokens in the tree.
 
 ---
