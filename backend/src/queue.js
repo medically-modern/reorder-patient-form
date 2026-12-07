@@ -38,6 +38,8 @@ const mondayWriteQueue = new Queue("reorder-monday-writes", {
 let _worker = null;
 let _workerReady = false;
 
+const _deadWriteOnce = require("./alertWatch").onceEvery();
+
 function startWorker(mondayQuery) {
   _worker = new Worker(
     "reorder-monday-writes",
@@ -74,6 +76,18 @@ function startWorker(mondayQuery) {
   _worker.on("failed", (job, err) => {
     if (job.attemptsMade >= job.opts.attempts) {
       console.error(`[queue] DEAD LETTER — ${job.data.label} failed after ${job.attemptsMade} attempts: ${err.message}`);
+      // The caller stopped waiting after 15 s and was told "queued": nothing else reports this write lost.
+      const itemId = job.data.variables && job.data.variables.itemId;
+      if (_deadWriteOnce(`${job.data.label}:${itemId}`)) {
+        const { notifyMondayError } = require("./notify");
+        const { safeError } = require("./alertWatch");
+        notifyMondayError(`Monday write ${job.data.label} gave up after ${job.attemptsMade} tries: ${safeError(err)}`, itemId, {
+          kind: "monday-write-dead", what: "A Monday write was dropped after every retry",
+          impact: "A patient's form answer (or a status) is missing from their Subscription row; nothing retries it.",
+          check: "Railway logs for [queue] DEAD LETTER; the column named in the alert on the item.",
+          ids: { item: itemId, column: job.data.label },
+        }).catch(() => {});
+      }
     }
   });
 

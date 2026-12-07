@@ -10,6 +10,7 @@ const {
 } = require("./monday");
 const { enqueueReorderPatient, checkBatchComplete } = require("./queue");
 const { notifyCronError, notifyCronSummary } = require("./notify");
+const { safeError } = require("./alertWatch");
 const { redis } = require("./redis");
 
 const PRODUCTION_SMS_ENABLED = process.env.PRODUCTION_SMS_ENABLED === "true";
@@ -141,7 +142,16 @@ function startCron() {
 
   const task = cron.schedule(schedule, async () => {
     // Leader election — only one replica runs the cron
-    const lockId = await acquireCronLock().catch(() => null);
+    // A lock that THROWS (Redis down) skips today's run, same as before, but no longer silently.
+    const lockId = await acquireCronLock().catch((err) => {
+      console.error("[cron] Could not take the cron lock, today's run is skipped:", err.message);
+      notifyCronError(`Could not take the cron lock (Redis): ${safeError(err)}`, undefined, {
+        kind: "reorder-cron-skipped", what: "Today's reorder check did not run (no cron lock)",
+        impact: "No patient got a reorder link today. It runs again tomorrow at 2 PM ET, or by POST /admin/trigger-reorder-check.",
+        check: "Redis on Railway and /health; then run the check by hand once Redis answers.",
+      }).catch(() => {});
+      return null;
+    });
     if (!lockId) return;
 
     try {

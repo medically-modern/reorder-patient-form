@@ -182,3 +182,49 @@ names). Patients are named by Monday item id and UID only, never by name or numb
 - **Do:** tell Josh; that variable is his to change.
 - **Escalate when:** always.
 - **Claude Code:** "Check whether reorder-patient-form's Friday key is the one Friday expects (names only, never print values)."
+
+---
+
+The kinds below were added on 2026-12-07 (§5.134 step 4, "fill the silences"): each failure used to reach only the
+Railway log. Deduped in `backend/src/alertWatch.js` (once per item or once an hour). `unhandled-error` is now also
+once per error message an hour.
+
+## reorder-cron-skipped
+- **What it means:** at 2 PM ET the cron could not take its Redis leader lock because Redis threw, so today's run was skipped (as it always was; before 2026-12-07 silently). "Another instance holds the lock" is normal and never alerts.
+- **Impact:** no patient was queued for a reorder link today.
+- **Is it us?** Yes: Redis (Railway) was not answering.
+- **Do:** check `/health` (redis). Once Redis answers, ask Josh before rerunning with `POST /admin/trigger-reorder-check` (patients already stamped are skipped).
+- **Escalate when:** always the same day: a whole day's reorders are waiting.
+- **Claude Code:** "Read the last reorder-cron-skipped alert for reorder-patient-form (ntfy skill), check its /health and the Redis service on Railway, and tell me whether it is safe to rerun the reorder check."
+
+## monday-write-dead
+- **What it means:** a queued Monday write (`reorder-monday-writes`) failed every retry. The caller had stopped waiting after 15 s and was told "queued", so nothing else reports it. Once per column and item an hour.
+- **Impact:** one answer or status (the column in the alert) is missing from the patient's Subscription row.
+- **Is it us?** Monday refusing or down, or `MONDAY_TOKEN`; the error is in the alert.
+- **Do:** open the item and compare with what the patient submitted (Railway logs for `[queue] DEAD LETTER`); a person fixes the row.
+- **Escalate when:** several items in an hour (every write failing).
+- **Claude Code:** "Read the last monday-write-dead alerts for reorder-patient-form and find the Monday errors in its Railway logs (read-only)."
+
+## insurance-card-not-attached
+- **What it means:** a patient uploaded an insurance card with their reorder, but Monday refused the file upload to the Insurance Card column. The submit still succeeded. Once per item an hour.
+- **Impact:** the new card is not on the row; nothing retries it.
+- **Is it us?** Monday's file API, or `MONDAY_TOKEN`; the error is in the alert.
+- **Do:** ask the patient (care team) to send the card again.
+- **Escalate when:** several in a day (every upload failing).
+- **Claude Code:** "Read the last insurance-card-not-attached alert for reorder-patient-form and find Monday's answer in its Railway logs."
+
+## help-message-not-saved
+- **What it means:** `/api/help-message` could not write a patient's message to Monday and answered 500. Once an hour.
+- **Impact:** the patient was told to try again; if they don't, the care team never sees it.
+- **Is it us?** Usually Monday; the error is in the alert.
+- **Do:** fix the cause; the message text is not logged, so it cannot be recovered.
+- **Escalate when:** it repeats.
+- **Claude Code:** "Read the last help-message-not-saved alert for reorder-patient-form and find the error in its Railway logs."
+
+## started-without-settings
+- **What it means:** at startup a required variable was unset (names in the alert): `MONDAY_TOKEN`, `JWT_SECRET`, `REDIS_URL`, `RC_CLIENT_ID`, `RC_CLIENT_SECRET`, `RC_JWT`.
+- **Impact:** the cron, the form or the texts fail until it is set.
+- **Is it us?** Yes: a Railway variable is missing.
+- **Do:** tell Josh; only he changes Railway variables.
+- **Escalate when:** always.
+- **Claude Code:** "Check (names only, never values) which required variables reorder-patient-form is missing."

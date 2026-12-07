@@ -20,6 +20,10 @@ const { notifySubmissionError, notifySmsError, notifyUnhandled, notifyError, not
 const { redis, healthCheck, getCachedPatientData, cachePatientData, invalidatePatientCache, acquireSubmissionLock, releaseSubmissionLock, deleteReorderToken, getIdempotencyResult, setIdempotencyResult, markSubmitted, hasSubmitted } = require("./redis");
 const { enqueueConfirmationSms } = require("./queue");
 const { COLUMNS, stediBackendConfig } = require("./config");
+const { onceEvery, safeError, missingSettings } = require("./alertWatch");
+
+// Failures that used to reach only the log (alertWatch.js): once per item, or once an hour.
+const alertOncePerHour = onceEvery();
 const { fetchBackendEstimate } = require("./oopEstimator");
 const { buildOopEstimateResponse, parseInfusionSetsParam } = require("./oopEstimateRoute");
 
@@ -559,6 +563,15 @@ app.post("/api/submit", apiLimiter, requireAuth, upload.array("cards", 2), async
             );
             if (!mondayResult.success) {
               console.warn(`[api] Monday file upload failed for UID ${req.uid}:`, mondayResult);
+              // The submit still succeeds; nothing retries the file, so the card is not on the row.
+              if (alertOncePerHour(`card:${itemId}`)) {
+                notifyError("Insurance card not attached to the Monday row", `Monday refused the file upload: ${safeError(mondayResult.error)}`, {
+                  kind: "insurance-card-not-attached", level: "error", tags: ["warning"],
+                  impact: "The patient uploaded a new insurance card with their reorder, but it is not on their Subscription row. Nothing retries it.",
+                  check: "Railway logs for [api] Monday file upload failed; ask the patient for the card again.",
+                  ids: { item: itemId, uid: req.uid },
+                });
+              }
             }
           }
         }
@@ -635,6 +648,14 @@ app.post("/api/help-message", apiLimiter, requireAuth, async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error("[api] Help message error:", err.message);
+    if (alertOncePerHour("help-message")) {
+      notifyError("A patient's help message was not saved", `Error: ${safeError(err)}`, {
+        kind: "help-message-not-saved", level: "warn",
+        impact: "The patient was told to try again; if they don't, the care team never sees the message. Others this hour are not alerted.",
+        check: "Railway logs for [api] Help message error; Monday's status.",
+        ids: { item: req.itemId },
+      });
+    }
     res.status(500).json({ error: "Couldn't send your message. Please try again." });
   }
 });
@@ -663,16 +684,27 @@ app.listen(PORT, () => {
   console.log(`[reorder-api] Reorder patient form backend running on port ${PORT}`);
   initWriteQueue();
   startCron();
+  // Without these the cron, the form or the texts fail: say so at startup (names only).
+  const missing = missingSettings();
+  if (missing.length) {
+    console.error(`[startup] Missing required settings: ${missing.join(", ")}`);
+    notifyError("Started without required settings", `Missing: ${missing.join(", ")}`, {
+      kind: "started-without-settings", level: "error",
+      impact: "Reorder links, the form or the texts fail until the variables are set.",
+      check: "The Railway variables of reorder-patient-form (Josh changes them).",
+    });
+  }
 });
 
 // ─── Global error handlers → ntfy ───
 process.on("uncaughtException", (err) => {
   console.error("[FATAL] Uncaught exception:", err);
-  notifyUnhandled("Exception", err);
+  // Once per error an hour: the same throw on every request would otherwise push on every request.
+  if (alertOncePerHour(`unhandled:${err && err.message}`)) notifyUnhandled("Exception", err);
 });
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
   console.error("[FATAL] Unhandled rejection:", err);
-  notifyUnhandled("Rejection", err);
+  if (alertOncePerHour(`unhandled:${err.message}`)) notifyUnhandled("Rejection", err);
 });
