@@ -161,7 +161,10 @@ const INSURANCE_RESPONSE_INDEX = {
 // Auth configuration
 const AUTH = {
   TOKEN_BYTES: 32,                    // 32 bytes = 64 hex chars
-  TOKEN_TTL: 86400 * 20,             // 20 days for reorder token (matches reorder cycle window)
+  // A link closes 30 days after it was sent (Josh, 2026-12-08), enforced by linkGate.js on
+  // both the Redis and the Monday path. The Redis TTL matches so the key outlives no link.
+  LINK_MAX_AGE_DAYS: 30,
+  TOKEN_TTL: 86400 * 30,
   JWT_EXPIRY: "24h",                  // 24-hour session (shorter than portal — single form fill)
   RATE_LIMIT_AUTH: 50,                // Per-token verification attempts
   RATE_LIMIT_AUTH_WINDOW: 3600,       // 1 hour

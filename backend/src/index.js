@@ -5,7 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { RedisStore } = require("rate-limit-redis");
 const cookieParser = require("cookie-parser");
 const multer = require("multer");
-const { verifyReorderToken, generateReorderToken, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
+const { verifyReorderToken, generateReorderToken, checkLink, requireAuth, logout, COOKIE_OPTIONS } = require("./auth");
 const {
   getPatientData, getPatientOrderDetails, processReorderSubmission, findPatientByPhone, findPatientByUid, getPatientItemById,
   writeHelpMessage, storeTokenInMonday, getStatusIndexMap, resolveStatusIndex, initWriteQueue, uploadFileToMonday,
@@ -17,7 +17,7 @@ const { uploadInsuranceCard } = require("./s3");
 const { queueHealthCheck } = require("./queue");
 const { startCron, checkAndProcessReorders } = require("./cron");
 const { notifySubmissionError, notifySmsError, notifyUnhandled, notifyError, notifyHealthCheck } = require("./notify");
-const { redis, healthCheck, getCachedPatientData, cachePatientData, invalidatePatientCache, acquireSubmissionLock, releaseSubmissionLock, deleteReorderToken, getIdempotencyResult, setIdempotencyResult, markSubmitted, hasSubmitted } = require("./redis");
+const { redis, healthCheck, getCachedPatientData, cachePatientData, invalidatePatientCache, acquireSubmissionLock, releaseSubmissionLock, deleteReorderToken, getIdempotencyResult, setIdempotencyResult, markSubmitted, hasSubmitted, getReorderToken } = require("./redis");
 const { enqueueConfirmationSms } = require("./queue");
 const { COLUMNS, stediBackendConfig } = require("./config");
 const { onceEvery, safeError, missingSettings } = require("./alertWatch");
@@ -153,38 +153,17 @@ app.get("/auth/verify/:token", authLimiter, async (req, res) => {
     const { token } = req.params;
     const result = await verifyReorderToken(token);
 
+    // The link gate (linkGate.js, run inside verifyReorderToken): this row's current token,
+    // under 30 days since it was sent, not already answered for this link, subscription not
+    // Paused / Not Active. An answer already given shows the "already submitted" page.
+    if (result.alreadySubmitted) {
+      return res.status(200).json({ success: false, alreadySubmitted: true, message: result.message });
+    }
     if (result.error) {
-      // Token expired/invalid — check if the patient already submitted successfully
-      // This handles the case where response was lost to client on a spotty connection
-      if (result.status === 401) {
-        try {
-          const { lookupTokenInMonday, getPatientItemById } = require("./monday");
-          // Resolve the exact row via Monday (token is unique per row, even after Redis expiry)
-          const found = await lookupTokenInMonday(token);
-          if (found?.itemId) {
-            const patient = await getPatientItemById(found.itemId);
-            if (patient) {
-              const responseCol = patient.column_values?.find(c => c.id === COLUMNS.PATIENT_ORDER_RESPONSE);
-              if (responseCol?.text) {
-                return res.status(200).json({
-                  success: false,
-                  alreadySubmitted: true,
-                  message: "Your order has already been submitted. If you need to make changes, please text or call us.",
-                });
-              }
-            }
-          }
-        } catch (lookupErr) {
-          console.warn("[auth] Already-submitted lookup failed:", lookupErr.message);
-        }
-      }
       return res.status(result.status).json({ error: result.error });
     }
 
-    // Check if patient already submitted — catches the case where token was
-    // recovered from Monday after Redis deletion (the 401-branch check above
-    // only fires when token verification fails; this catches when it succeeds
-    // via Monday fallback re-seeding).
+    // Belt and braces: the Redis flag set by a submit in this service (30 days).
     const alreadyDone = await hasSubmitted(result.itemId || result.uid);
     if (alreadyDone) {
       return res.status(200).json({
@@ -297,7 +276,7 @@ app.post("/admin/generate-token", async (req, res) => {
       itemId: String(patientItemId),
       link,
       token,
-      expiresIn: "20 days",
+      expiresIn: "30 days",
     });
   } catch (err) {
     console.error("[admin] Error generating token:", err.message, err.stack);
@@ -479,6 +458,20 @@ app.post("/api/submit", apiLimiter, requireAuth, upload.array("cards", 2), async
         console.log(`[api] Idempotency hit for key ${idempotencyKey.slice(0, 8)}… — returning cached response`);
         return res.status(cached.status).json(cached.body);
       }
+    }
+
+    // The link gate again, read live: the session (24h) may outlive the link, the answer may
+    // already be in from another tab, or staff may have paused the subscription since.
+    let gate;
+    try {
+      gate = await checkLink(req.reorderToken, req.itemId, (await getReorderToken(req.reorderToken))?.issuedAt || null);
+    } catch (err) {
+      console.error(`[api] Link check could not read Monday for item ${req.itemId}:`, err.message);
+      return res.status(503).json({ error: "We couldn't save your form just now. Please try again in a few minutes." });
+    }
+    if (!gate.ok) {
+      console.log(`[api] Submit refused for item ${req.itemId}: ${gate.reason}`);
+      return res.status(gate.alreadySubmitted ? 409 : gate.reason === "inactive" ? 403 : 410).json({ error: gate.message, reason: gate.reason });
     }
 
     // Prevent double submission

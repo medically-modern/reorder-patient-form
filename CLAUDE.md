@@ -185,13 +185,36 @@ and codes only (names and numbers stay in the email and on each item).
 ## 5. Auth — a direct, reusable token
 
 `backend/src/auth.js`. No magic-link round trip: the link carries the token, the token mints a
-24-hour JWT session. Token is 32 bytes / 64 hex chars with a **20-day TTL** matching the reorder
-window, stored in **both Redis and Monday** so a Redis flush does not strand a patient
-(`lookupTokenInMonday`).
+24-hour JWT session. Token is 32 bytes / 64 hex chars, stored in **both Redis and Monday** so a
+Redis flush does not strand a patient (`lookupTokenInMonday`).
 
-⚠️ **The token is REUSABLE within its TTL** — it is not spent on first click. Re-submission is
-guarded separately: a Redis submission lock, `hasSubmitted`/`markSubmitted`, and an
+⚠️ **The token is REUSABLE until the link gate closes it** — it is not spent on first click.
+Re-submission is guarded separately: a Redis submission lock, `hasSubmitted`/`markSubmitted`, and an
 `X-Idempotency-Key` header on `POST /api/submit` so a network retry cannot double-write.
+
+### The link gate (`backend/src/linkGate.js`, since 2026-12-08)
+
+Run live against the row at **`/auth/verify` AND `POST /api/submit`** (`checkLink` in `auth.js`). Before
+it, a 42-day-old link reopened for a Not Active patient who had already confirmed, and her resubmit sent
+the confirmation text again: the Monday fallback found the old token (it stays on the row across
+cycles), re-seeded Redis with a fresh TTL, and nothing checked age, status or the Monday answer.
+
+1. The row's `REORDER_TOKEN` must still be this token (a newer link replaces it).
+2. **The link closes 30 days after it was sent** (`AUTH.LINK_MAX_AGE_DAYS`; Josh). "Sent" = the
+   `issuedAt` Redis stores with the token, else the row's `REORDER_TEXT_SENT` stamp. Neither = refused:
+   the stamp is cleared when the next cycle starts while the token stays, so blank is the stale case.
+   ⚠️ An admin-made link (`POST /admin/generate-token`, which writes no send stamp) therefore stops
+   working if Redis is flushed. A re-seed keeps the original send time and only the time left.
+   `AUTH.TOKEN_TTL` is 30 days to match.
+3. **An answer for this link is final:** `PATIENT_ORDER_RESPONSE` set with a `PATIENT_RESPONSE_TIMESTAMP`
+   at or after the send → the "already submitted" page. ⚠️ The answer and its timestamp are **not
+   cleared between cycles** (live board, 2026-12-08), so the response alone must never block; the
+   timestamp comparison scopes it to this link. An answer with no timestamp does not block.
+4. **Subscription Status `Paused` or `Not Active` closes the link** (by label text). Blank is unknown,
+   not inactive. The cron still texts every status; the gate is what stops a closed one.
+
+A Monday read failure at the gate refuses with 503 (the form cannot load or save without Monday anyway).
+`test/linkGate.test.js` covers the rules and pins both call sites.
 
 ---
 
@@ -268,5 +291,5 @@ than **48 hours** is treated as untrustworthy rather than shown as fact.
 | A text says it sent but didn't arrive | the `reorder-sms-verify` queue in `backend/src/queue.js` |
 | A status write silently did nothing | §3 — wrong label index, dropped at HTTP 200. `npm run check:labels` |
 | A set is offered that Cardinal can't ship | `backend/src/skuStatus.js` and its name-collision rule |
-| A patient can't open their link | `backend/src/auth.js`; token TTL is 20 days, JWT 24h |
+| A patient can't open their link | §5 the link gate (`backend/src/linkGate.js`): 30 days from the send, Paused / Not Active, already answered; JWT 24h |
 | Form renders wrong / a control misbehaves | `docs/app.js` — vanilla JS, no build, no bundler |

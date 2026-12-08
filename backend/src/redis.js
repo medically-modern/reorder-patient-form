@@ -13,13 +13,15 @@ redis.on("connect", () => console.log("[redis] Connected"));
 // ─── Reorder token storage ───
 // Token is stored in both Redis (for fast lookup) and Monday (for audit trail)
 
-async function storeReorderToken(token, uid, itemId, ttl) {
+async function storeReorderToken(token, uid, itemId, ttl, issuedAt = Date.now()) {
   // Store both the patient UID and the specific Monday row (itemId) this token
   // belongs to. itemId is the source of truth for routing writes — a patient can
   // have multiple rows sharing one UID (e.g. separate sensors/supplies lines),
   // so UID alone is ambiguous.
-  const payload = JSON.stringify({ uid, itemId: itemId != null ? String(itemId) : null });
-  await redis.set(`reorder:${token}`, payload, "EX", ttl);
+  // issuedAt is when the link was made: linkGate closes it LINK_MAX_AGE_DAYS later, whatever
+  // the key's TTL. A re-seed passes the original send time and only the time left.
+  const payload = JSON.stringify({ uid, itemId: itemId != null ? String(itemId) : null, issuedAt });
+  await redis.set(`reorder:${token}`, payload, "EX", Math.max(1, Math.floor(ttl)));
 }
 
 async function getReorderToken(token) {
@@ -28,12 +30,16 @@ async function getReorderToken(token) {
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && parsed.uid) {
-      return { uid: parsed.uid, itemId: parsed.itemId != null ? String(parsed.itemId) : null };
+      return {
+        uid: parsed.uid,
+        itemId: parsed.itemId != null ? String(parsed.itemId) : null,
+        issuedAt: Number.isFinite(parsed.issuedAt) ? parsed.issuedAt : null,
+      };
     }
   } catch {
     // Legacy format: raw value was the bare UID string (pre-itemId tokens)
   }
-  return { uid: raw, itemId: null };
+  return { uid: raw, itemId: null, issuedAt: null };
 }
 
 async function deleteReorderToken(token) {

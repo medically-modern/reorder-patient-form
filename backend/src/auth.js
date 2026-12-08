@@ -5,7 +5,14 @@ const {
   storeReorderToken, getReorderToken, deleteReorderToken,
   checkAuthRateLimit, blacklistSession, isSessionBlacklisted,
 } = require("./redis");
-const { lookupTokenInMonday } = require("./monday");
+const { lookupTokenInMonday, getPatientItemById } = require("./monday");
+const { evaluateLink, linkRowFromItem } = require("./linkGate");
+
+// Read the row live and run the gate. Used by /auth/verify (above) and /api/submit.
+async function checkLink(token, itemId, issuedAt = null) {
+  const item = await getPatientItemById(itemId);
+  return evaluateLink({ token, row: item ? linkRowFromItem(item) : null, issuedAt });
+}
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -22,7 +29,7 @@ const JWT_SECRET = process.env.JWT_SECRET;
 // 4. Patient fills out form within that session
 //
 // The token is REUSABLE: it stays alive in Redis until its TTL expires
-// (20 days by default — matches the reorder cycle window). Each click
+// (closed 30 days after the send by linkGate.js; see verifyReorderToken). Each click
 // issues a fresh JWT session (24h). Patient can re-open the link anytime.
 
 // ─── Generate a reorder token for a patient ───
@@ -54,39 +61,54 @@ async function verifyReorderToken(token) {
   let rec = await getReorderToken(token);
   let uid = rec?.uid || null;
   let itemId = rec?.itemId || null;
+  const issuedAt = rec?.issuedAt || null;
+  let reseed = false;
 
-  if (!uid) {
+  if (!uid || !itemId) {
+    // Redis missed (expired, restart/flush), or a legacy record without itemId: recover the
+    // exact row by token. Re-seeding waits until the gate below has passed, and then keeps
+    // the original send time and only the time left, never a fresh TTL (that restart is how
+    // a 42-day-old link reopened on 2026-12-08).
     try {
       const found = await lookupTokenInMonday(token);
       if (found) {
-        uid = found.uid;
+        uid = uid || found.uid;
         itemId = found.itemId;
-        // Re-seed Redis so subsequent requests are fast
-        await storeReorderToken(token, uid, itemId, AUTH.TOKEN_TTL);
-        console.log(`[auth] Token re-seeded in Redis from Monday fallback for UID ${uid} (item ${itemId})`);
+        reseed = true;
       }
     } catch (err) {
       console.error(`[auth] Monday fallback lookup failed:`, err.message);
     }
-  } else if (!itemId) {
-    // Legacy token issued before itemId routing — recover the exact row by token
-    try {
-      const found = await lookupTokenInMonday(token);
-      if (found?.itemId) {
-        itemId = found.itemId;
-        await storeReorderToken(token, uid, itemId, AUTH.TOKEN_TTL);
-        console.log(`[auth] Recovered itemId ${itemId} for legacy token (UID ${uid})`);
-      }
-    } catch (err) {
-      console.warn(`[auth] Legacy itemId recovery failed:`, err.message);
-    }
   }
 
-  if (!uid) {
+  if (!uid || !itemId) {
     return { error: "This link has expired or already been used. Please contact us for a new one.", status: 401 };
   }
 
-  // Token stays alive — patient can re-open the link until TTL expires
+  // The gate (linkGate.js): still this row's token, under LINK_MAX_AGE_DAYS since it was sent,
+  // not already answered for this link, subscription not Paused / Not Active. Read live.
+  let gate;
+  try {
+    gate = await checkLink(token, itemId, issuedAt);
+  } catch (err) {
+    console.error(`[auth] Link check could not read Monday for item ${itemId}:`, err.message);
+    return { error: "We couldn't load your order just now. Please try your link again in a few minutes.", status: 503 };
+  }
+  if (!gate.ok) {
+    console.log(`[auth] Link refused for item ${itemId}: ${gate.reason}`);
+    if (gate.alreadySubmitted) return { alreadySubmitted: true, message: gate.message, status: 200 };
+    return { error: gate.message, status: gate.reason === "inactive" ? 403 : 410, reason: gate.reason };
+  }
+
+  if (reseed) {
+    const leftSec = Math.floor((gate.sentAt + AUTH.LINK_MAX_AGE_DAYS * 86400 * 1000 - Date.now()) / 1000);
+    if (leftSec > 0) {
+      await storeReorderToken(token, uid, itemId, leftSec, gate.sentAt);
+      console.log(`[auth] Token re-seeded in Redis from Monday for UID ${uid} (item ${itemId}), ${Math.ceil(leftSec / 86400)} day(s) left`);
+    }
+  }
+
+  // Token stays alive — the patient can re-open the link until the gate closes it
 
   // Generate JWT
   const jti = crypto.randomUUID();
@@ -179,6 +201,7 @@ const COOKIE_OPTIONS = {
 
 module.exports = {
   generateReorderToken,
+  checkLink,
   verifyReorderToken,
   requireAuth,
   logout,
