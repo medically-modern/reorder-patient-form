@@ -81,20 +81,25 @@ test("SMS Delivery Issues: every kind of problem names the item and UID, never t
   for (const p of pushes) assert.match(p.body, /item 13335224189 \(UID uid-0001\)/);
 });
 
-test("Landline patients (email unset) and Landline report failed: item ids and codes only", async () => {
+test("Can Text not set, landline spike, and landline report failed: item ids and codes only", async () => {
   pushes.length = 0;
-  const L = [sent({ errorCodes: ["SMS-CAR-411", "SMS-CAR-411"] })];
-  await reportLandlines(L, {
-    env: {}, notifyError: notify.notifyError,
+  const { LANDLINE_SPIKE } = require("../src/landlines.js");
+  // Can Text write refused, in a pass big enough to be a spike
+  await reportLandlines(Array.from({ length: LANDLINE_SPIKE }, () => sent({ errorCodes: ["SMS-CAR-411", "SMS-CAR-411"] })), {
+    notifyError: notify.notifyError,
     getStatusIndexMap: async () => ({ color_mm72jg9e: { no: 2 } }),
-    mondayQuery: async (q, v) => (q.includes("change_column_value") ? { change_column_value: { id: v.id } } : { create_update: { id: "1" } }),
+    mondayQuery: async (q) => (q.includes("change_column_value") ? {} : { create_update: { id: "1" } }),
   });
   await verifySmsBatch([sent({ resends: 1, errorCodes: ["SMS-CAR-411"] })], 1, {
     notifyError: notify.notifyError, enqueueFollowUp: async () => {}, sleep: async () => {}, sendSMS: async () => ({}),
     checkMessageStatus: async () => ({ status: "DeliveryFailed", errorCode: "SMS-CAR-411" }),
     reportLandlines: async () => { throw new Error("Monday down"); },
   });
-  assert.deepEqual(pushes.map((p) => p.title), ["reorder-patient-form: Patients whose number cannot take texts need a call", "reorder-patient-form: Could not note or email the numbers that cannot take texts"]);
+  assert.deepEqual(pushes.map((p) => p.title), [
+    `reorder-patient-form: "Can Text" could not be set to No for ${LANDLINE_SPIKE} patient(s)`,
+    `reorder-patient-form: ${LANDLINE_SPIKE} patient numbers could not take the reorder text at once`,
+    "reorder-patient-form: Could not set Can Text to No for the numbers that cannot take texts",
+  ]);
   assertClean(pushes);
   assert.match(pushes[0].body, /item 13335224189 \(UID uid-0001\)/);
 });

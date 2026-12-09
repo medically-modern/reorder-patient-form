@@ -174,11 +174,13 @@ that failed again, or a re-send that could not be sent. `verifySmsBatch()` is th
 with a RingCentral `deliveryErrorCode` that means the number cannot take texts (`CANT_TEXT_CODES`
 in `queue.js`: `SMS-CAR-400`, `SMS-CAR-411`), `src/landlines.js` sets **Can Text** (`COLUMNS.CAN_TEXT`
 `color_mm72jg9e`) to No (index read live) and posts a Monday update on the item naming that exact
-number and code (a patient may have other numbers saved), and
-emails the list (`LANDLINE_EMAIL_TO`, sent via Gmail as `EMAIL_FROM` with the `GOOGLE_*` refresh
-token). They are left out of the "SMS Delivery Issues" alert and are **not** skipped next cycle.
-Any other code (431 no reason, 430 spam, 5xx…) stays a normal failure. Email unset → ntfy gets the item ids, UIDs
-and codes only (names and numbers stay in the email and on each item).
+number and code (a patient may have other numbers saved). They are left out of the "SMS Delivery
+Issues" alert and are **not** skipped next cycle. Any other code (431 no reason, 430 spam, 5xx…)
+stays a normal failure.
+⚠️ **No email and no alert for a landline** (Josh, 2026-12-09: "as long as it flips to No it's fine";
+the old `LANDLINE_EMAIL_TO` email is gone). ntfy fires only when Can Text could NOT be set to No
+(`landline-can-text-failed`) or when `LANDLINE_SPIKE` (10) or more fail in one pass (`landline-spike`;
+the most seen Nov 17 – Dec 9 2026 was 3). Item ids, UIDs and codes only.
 
 ---
 

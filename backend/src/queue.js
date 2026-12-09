@@ -397,7 +397,7 @@ async function enqueueConfirmationSms(itemId, optOuts = {}, delayMs = 20_000) {
 // A number is treated as a "landline" only when the original text AND its re-send both came
 // back with one of these — a single bad code is not proof (a number has been seen to take
 // texts in October and return SMS-CAR-400 in November). Nothing is skipped because of it:
-// the patient is still texted next cycle; the result is noted on the item and emailed.
+// the patient is still texted next cycle; Can Text is set to No and the number noted on the item.
 const CANT_TEXT_CODES = new Set(["SMS-CAR-400", "SMS-CAR-411"]);
 const isCantTextCode = (code) => CANT_TEXT_CODES.has(code);
 
@@ -496,7 +496,7 @@ async function verifySmsBatch(sentMessages, round, deps) {
     for (const m of stuck) console.log(`[sms-verify] Still ${m.rcStatus} on ${label}: ${who(m)}, messageId=${m.messageId} — re-checking in ${nextDelay / 60000} min`);
   }
 
-  // ─── "Landline" numbers: noted on the item and emailed, NOT alerted as a failure ───
+  // ─── "Landline" numbers: Can Text = No and noted on the item, NOT alerted as a failure ───
   if (landlines.length > 0) {
     console.log(`[sms-verify] ${landlines.length} number(s) cannot receive texts (${label}): ` +
       landlines.map(l => `${who(l)} [${l.errorCodes.join(", ")}]`).join("; "));
@@ -504,12 +504,12 @@ async function verifySmsBatch(sentMessages, round, deps) {
       await reportLandlines(landlines);
     } catch (err) {
       console.error(`[sms-verify] Could not report landline numbers: ${err.message}`);
-      await notifyError("Could not note or email the numbers that cannot take texts",
-        `${landlines.length} patient number(s) could not receive the reorder text, but noting/emailing them failed: ${err.message}\n` +
+      await notifyError("Could not set Can Text to No for the numbers that cannot take texts",
+        `${landlines.length} patient number(s) could not receive the reorder text, but setting Can Text to No failed: ${err.message}\n` +
         landlines.map(l => `  - ${ref(l)}: ${l.errorCodes.join(", ")}`).join("\n"), {
           kind: "landline-report-failed", tags: ["warning", "sms"], level: "error",
-          impact: "These patients got no reorder text and nobody was told to call them.",
-          check: "Call the listed items; Railway logs for [landlines].",
+          impact: "These patients still show Can Text = Yes although their number cannot take texts.",
+          check: "Set Can Text to No on the listed items; Railway logs for [landlines].",
         });
     }
   }

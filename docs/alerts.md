@@ -103,19 +103,27 @@ names). Patients are named by Monday item id and UID only, never by name or numb
 - **Escalate when:** it happens two days running.
 - **Claude Code:** "Read the sms-verify-failed alert and Railway logs for [sms-verify]; why did the check fail?"
 
-## landline-patients
-- **What it means:** numbers whose original text and re-send both came back "cannot take texts" (SMS-CAR-400/411). Can Text was set to No and a note posted; this alert comes only when the email was not sent or a Monday note failed.
-- **Impact:** these patients did not get their reorder text; someone has to call them.
-- **Is it us?** No, the number is a landline. If "Email NOT sent" is in the body, the email variables are unset or Gmail refused.
-- **Do:** call each listed item; fix the email variables (`LANDLINE_EMAIL_TO`, `GOOGLE_*`) only with Josh.
-- **Escalate when:** a Monday write failure is listed.
-- **Claude Code:** "Read the last landline-patients alert and tell me whether the email failed or a Monday note failed, and for which items."
+## landline-can-text-failed
+- **What it means:** numbers whose original text and re-send both came back "cannot take texts" (SMS-CAR-400/411), but "Can Text" could not be set to No on those items. A number that cannot take texts is otherwise silent: Can Text goes to No, an update names the number, and nobody is alerted or emailed (Josh, 2026-12-09).
+- **Impact:** those patients still show Can Text = Yes.
+- **Is it us?** Yes or Monday: the "No" label is missing on the Can Text column, the label read failed, or Monday refused the write. The reason is on each line.
+- **Do:** set Can Text to No on each listed item; `npm run check:labels` if the label is missing.
+- **Escalate when:** every item in the pass failed (the column or label changed).
+- **Claude Code:** "Read the last landline-can-text-failed alert, say why Can Text was not set for each item, and fix the cause."
+
+## landline-spike
+- **What it means:** 10 or more numbers came back "cannot take texts" in one verify pass (`LANDLINE_SPIKE` in `src/landlines.js`). From Nov 17 to Dec 9 2026 the most in one pass was 3.
+- **Impact:** Can Text was set to No on all of them; if they are really mobiles, they wrongly stop counting as textable.
+- **Is it us?** Usually not: a carrier or RingCentral problem makes good mobiles fail together. A real batch of landlines would be unusual.
+- **Do:** check RingCentral's message log for the listed numbers; if it was an outage, set Can Text back to Yes on those items.
+- **Escalate when:** it happens two passes running.
+- **Claude Code:** "Read the last landline-spike alert; check RingCentral for those messages and tell me whether it was a carrier problem."
 
 ## landline-report-failed
-- **What it means:** noting or emailing the landline numbers threw.
-- **Impact:** those patients got no text and nobody was told to call them.
-- **Is it us?** Usually Monday or Gmail; read the error.
-- **Do:** call the listed items; Railway logs for `[landlines]`.
+- **What it means:** setting Can Text to No for the landline numbers threw.
+- **Impact:** those patients still show Can Text = Yes.
+- **Is it us?** Usually Monday; read the error.
+- **Do:** set Can Text to No on the listed items; Railway logs for `[landlines]`.
 - **Escalate when:** always.
 - **Claude Code:** "Read the landline-report-failed alert and Railway logs for [landlines]; what failed?"
 
