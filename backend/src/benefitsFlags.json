@@ -5,19 +5,19 @@
   ],
   "generatedFrom": {
     "repo": "medically-modern/OOP-Cost-Estimator",
-    "sha": "86998e0",
-    "at": "2026-11-23T03:00:29+00:00",
+    "sha": "e4ea0a4",
+    "at": "2026-12-08T22:36:10+00:00",
     "chargeSchedule": {
       "repo": "medicallymodern1/stedi-monday-integration",
-      "sha": "23812c2",
-      "at": "2026-11-18T20:42:29+00:00"
+      "sha": "a89c711",
+      "at": "2026-11-26T12:26:25+00:00"
     }
   },
   "versions": {
     "rules": "2026.10.08",
-    "resolver": "br-2026.10.08.31",
-    "estimate": "oop-2026.11.17.3.r3.1",
-    "rates": "2026.11.17.3.r3"
+    "resolver": "br-2026.10.08.32.r2",
+    "estimate": "oop-2026.11.17.3.r10.1",
+    "rates": "2026.11.17.3.r10"
   },
   "confidence": [
     "High",
