@@ -4,6 +4,8 @@ Every ntfy alert this service sends ends with a `Runbook:` link to one heading b
 command-center-test). Each entry has the same parts, so a person on alert duty can follow it, or paste its
 **Claude Code** line into a Claude Code session that has the `ntfy` skill.
 
+Alerts at priority 1-2 go to the -quiet topic (Josh, 2026-12-14: only action items reach the phone).
+
 Service: **reorder-patient-form** (Railway service `reorder-patient-form`, code `backend/`), the 20-day reorder form's
 backend. `GET /health` (no key) shows Redis, the queues, RingCentral, the ntfy path itself, stock status and the Friday
 forward. `POST /admin/trigger-reorder-check` reruns the daily 2 PM cron (admin key; `rkey "reorder-patient-form"` lists the

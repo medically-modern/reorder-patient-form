@@ -28,6 +28,14 @@ const REPO = "reorder-patient-form";
 // Runbook link to docs/alerts.md#<kind>. Every kind used here has a "## <kind>" entry in docs/alerts.md.
 const { formatAlert } = require("./alertFormat");
 
+// Alerts at priority 1-2 (quiet -> 1, info -> 2) go to the topic "<topic>-quiet" on the same server, which no
+// phone subscribes to (Josh, 2026-12-14: only action items reach the phone). Priority 3-5 keep the topic.
+// The quiet topic is the last path segment of the URL plus "-quiet"; nothing else about the push changes.
+function ntfyUrlFor(url, priority) {
+  if (!url || Number(priority) > 2) return url;
+  return String(url).replace(/\/+$/, "") + "-quiet";
+}
+
 // Delivery counters, surfaced on /health. Sends are deliberately fire-and-forget, so
 // a broken notification path leaves no trace in the request that triggered it. That
 // makes alerting the one subsystem whose failure is invisible precisely because it is
@@ -88,9 +96,10 @@ async function notifyError(title, message, opts = {}) {
   if (!NTFY_URL) return;
 
   const a = buildAlert(title, message, opts);
+  const url = ntfyUrlFor(NTFY_URL, a.priority);
 
   try {
-    const res = await fetch(NTFY_URL, {
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         "Title": a.title,
@@ -118,7 +127,7 @@ async function notifyError(title, message, opts = {}) {
     state.lastError = err.message;
     console.error(
       `[notify] FAILED (${state.consecutiveFailures} consecutive, ${state.failed} total) ` +
-        `sending "${a.title}" to ${NTFY_URL}: ${err.message}`
+        `sending "${a.title}" to ${url}: ${err.message}`
     );
   }
 }
@@ -277,6 +286,7 @@ function notifyUnhandled(type, error) {
 module.exports = {
   notifyHealthCheck,
   notifyError,
+  ntfyUrlFor,
   levelTag,
   redactContact,
   buildAlert,

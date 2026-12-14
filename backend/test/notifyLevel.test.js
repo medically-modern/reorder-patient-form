@@ -34,7 +34,7 @@ test("every push goes out in the alert format: three tags, priority from the lev
   ]);
   assert.deepEqual(sent.map((c) => c.headers.Priority), ["1", "4", "5", "5", "4"]);   // the daily success is quiet (§5.134 step 3)
   assert.equal(sent[0].headers.Title, "reorder-patient-form: Reorder cron ran, 5 sent");
-  assert.equal(sent[0].url, "https://ntfy.test/t");
+  assert.equal(sent[0].url, "https://ntfy.test/t-quiet");   // priority 1 -> the quiet topic
   for (const c of sent) {
     const kind = c.headers.Tags.split(",")[2].slice(5);
     const runbook = `https://github.com/medically-modern/reorder-patient-form/blob/main/docs/alerts.md#${kind}`;
@@ -50,6 +50,36 @@ test("a caller's level picks the priority; an old priority alone still picks a l
   await notify.notifyError("t", "m", { kind: "unhandled-error", level: "info", priority: "urgent" });
   await notify.notifyError("t", "m", { kind: "unhandled-error", priority: "urgent" });
   assert.deepEqual(sent.map((c) => c.headers.Priority), ["2", "5"]);
+});
+
+test("priority 1 and 2 go to <topic>-quiet, 4 and 5 to <topic> (Josh, 2026-12-14)", async () => {
+  sent.length = 0;
+  await notify.notifyError("t", "m", { kind: "unhandled-error", level: "info", quiet: true }); // 1
+  await notify.notifyError("t", "m", { kind: "unhandled-error", level: "info" });              // 2
+  await notify.notifyError("t", "m", { kind: "unhandled-error", level: "warn" });              // 4
+  await notify.notifyError("t", "m", { kind: "unhandled-error", level: "error" });             // 5
+  assert.deepEqual(sent.map((c) => [c.headers.Priority, c.url]), [
+    ["1", "https://ntfy.test/t-quiet"],
+    ["2", "https://ntfy.test/t-quiet"],
+    ["4", "https://ntfy.test/t"],
+    ["5", "https://ntfy.test/t"],
+  ]);
+  assert.match(sent[0].headers.Tags, /(^|,)no-push(,|$)/);   // tags unchanged
+  assert.equal(notify.ntfyUrlFor("https://x/t", 3), "https://x/t");
+  assert.equal(notify.ntfyUrlFor("https://x/t/", 2), "https://x/t-quiet");
+  assert.equal(notify.ntfyUrlFor("", 1), "");
+});
+
+test("a failed send to the quiet topic is counted like any failed send, with no fallback to the loud topic", async () => {
+  sent.length = 0;
+  const before = notify.notifyHealthCheck().failed;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { sent.push({ url, ...init }); return new Response("", { status: 503 }); };
+  try { await notify.notifyError("t", "m", { kind: "unhandled-error", level: "info" }); }
+  finally { globalThis.fetch = real; }
+  assert.deepEqual(sent.map((c) => c.url), ["https://ntfy.test/t-quiet"]);
+  assert.equal(notify.notifyHealthCheck().failed, before + 1);
+  await notify.notifyError("t", "m", { kind: "unhandled-error", level: "error" });   // resets consecutive failures
 });
 
 test("scan: every kind used in the code has a ## <kind> entry in docs/alerts.md", () => {
